@@ -7954,14 +7954,14 @@ end, function(e) logQuiet("[NexXhub] moonwalk error: " .. tostring(e)) end)
 xpcall(function()
     local InvisibleSection = CreateSection("Survivor", "INVISIBLE", false)
 
-    -- Versi final: CanCollide TETEP NYALA (badan tetep nempel lantai normal lewat
-    -- physics bawaan -> nggak perlu raycast ground-pin lagi, itu yang kemarin
-    -- bikin badan ke-snap naik terus sampe melayang/killer kayak dongak ke atas).
-    -- Yang dimatiin cuma CanTouch (nyetop event Touched -> hit-registration killer)
-    -- dan CanQuery (nyetop raycast/line-of-sight ngedeteksi lu). Nggak sentuh
-    -- Transparency sama sekali (biar nggak botak). Badan masih bisa didorong fisik
-    -- kalau killer nabrak (CanCollide nyala), tapi nggak lagi ke-hit/ke-touch.
-    local GC = { On = false, Float = nil }
+    -- Posisi (CFrame) karakter itu ke-replicate ke semua client, beda sama
+    -- Transparency/CanCollide/CanTouch yang cuma lokal. Jadi badan beneran
+    -- didorong ke bawah lantai -> ketutup mesh lantai di layar killer juga.
+    -- Bedanya sama percobaan sebelumnya: target-Y cuma dihitung SEKALI pas ON
+    -- (bukan raycast tiap frame yang kemarin suka salah baca & bikin ngelayang),
+    -- dan raycast-nya ngabaiin SEMUA karakter pemain (bukan cuma diri sendiri)
+    -- biar nggak nyangkut badan orang lain dikira lantai.
+    local GC = { On = false, Depth = 12, HoldY = nil, Float = nil }
     local origQuery = setmetatable({}, { __mode = "k" })
     local origTouch = setmetatable({}, { __mode = "k" })
     local ghostHighlight = nil
@@ -7973,6 +7973,23 @@ xpcall(function()
             if d:IsA("BasePart") then list[#list + 1] = d end
         end
         return list
+    end
+
+    local function excludeList(char)
+        local list = { char }
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr.Character then list[#list + 1] = plr.Character end
+        end
+        return list
+    end
+
+    local function findSurfaceY(char, x, z, fromY)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = excludeList(char)
+        local result = workspace:Raycast(Vector3.new(x, fromY, z), Vector3.new(0, -2000, 0), params)
+        if result then return result.Position.Y end
+        return nil
     end
 
     local function setGhostOutline(char, on)
@@ -7989,6 +8006,11 @@ xpcall(function()
             h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             ghostHighlight = h
         end
+    end
+
+    local function zeroVelocity(hrp)
+        pcall(function() hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0) end)
+        pcall(function() hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0) end)
     end
 
     local function applyNoHit(char, on)
@@ -8010,19 +8032,40 @@ xpcall(function()
     local function activate(char)
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         if not hrp then return end
+        local pos = hrp.Position
+        local surfaceY = findSurfaceY(char, pos.X, pos.Z, pos.Y + 50) or pos.Y
+        GC.HoldY = surfaceY - GC.Depth
         applyNoHit(char, true)
         setGhostOutline(char, true)
     end
 
     local function deactivate(char)
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp and GC.HoldY then
+            local pos = hrp.Position
+            local surfaceY = findSurfaceY(char, pos.X, pos.Z, pos.Y + GC.Depth + 50) or (GC.HoldY + GC.Depth)
+            zeroVelocity(hrp)
+            hrp.CFrame = CFrame.new(pos.X, surfaceY + 3.2, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
+        end
         applyNoHit(char, false)
         setGhostOutline(char, false)
+        GC.HoldY = nil
     end
 
     setConn("Nexx_InvisibleCharAdded", LocalPlayer.CharacterAdded:Connect(function(char)
         char:WaitForChild("HumanoidRootPart", 5)
         task.wait(0.15)
         if GC.On then activate(char) end
+    end))
+
+    setConn("Nexx_InvisibleWatch", RunService.Heartbeat:Connect(function()
+        if not GC.On or not GC.HoldY then return end
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        local pos = hrp.Position
+        hrp.CFrame = CFrame.new(pos.X, GC.HoldY, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
+        zeroVelocity(hrp)
     end))
 
     local function label() return GC.On and "INVISIBLE ON" or "INVISIBLE OFF" end
@@ -8046,6 +8089,7 @@ xpcall(function()
     end))
 
     CreateToggle(InvisibleSection, "Invisible", false, setInvisible)
+    CreateSlider(InvisibleSection, "Depth", 5, 30, 12, "", function(v) GC.Depth = tonumber(v) or 12 end)
     CreateToggle(InvisibleSection, "Show Floating Button", false, setFloat)
 end, function(e) logQuiet("[NexXhub] invisible error: " .. tostring(e)) end)
 
