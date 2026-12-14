@@ -7961,7 +7961,8 @@ xpcall(function()
     -- (bukan raycast tiap frame yang kemarin suka salah baca & bikin ngelayang),
     -- dan raycast-nya ngabaiin SEMUA karakter pemain (bukan cuma diri sendiri)
     -- biar nggak nyangkut badan orang lain dikira lantai.
-    local GC = { On = false, Depth = 12, HoldY = nil, Float = nil }
+    local GC = { On = false, Depth = 8, HoldY = nil, Float = nil }
+    local WalkOn, WalkFloat, WalkHighlight = false, nil, nil
     local origQuery = setmetatable({}, { __mode = "k" })
     local origTouch = setmetatable({}, { __mode = "k" })
     local ghostHighlight = nil
@@ -8089,8 +8090,92 @@ xpcall(function()
     end))
 
     CreateToggle(InvisibleSection, "Invisible", false, setInvisible)
-    CreateSlider(InvisibleSection, "Depth", 5, 30, 12, "", function(v) GC.Depth = tonumber(v) or 12 end)
+    CreateSlider(InvisibleSection, "Depth", 3, 30, 8, "", function(v) GC.Depth = tonumber(v) or 8 end)
     CreateToggle(InvisibleSection, "Show Floating Button", false, setFloat)
+
+    -- Invisible Walk: FUNGSIONAL juga, bedanya sama "Invisible" cuma di cara
+    -- ngitung ketinggian. "Invisible" ngitung depth sekali pas ON (buat ngumpet
+    -- diem di tempat). "Invisible Walk" ngetrack lantai TIAP FRAME (raycast
+    -- ulang terus, exclude semua karakter pemain) -> aman dipake jalan-jalan
+    -- ke medan yang naik-turun, nggak numbus lantai & nggak ngelayang kayak
+    -- percobaan lama (ada clamp -> kalau raycast ngaco baca ketinggian jauh
+    -- beda dari sebelumnya dalam 1 frame, abaikan dulu, nggak langsung snap).
+    local WalkDepth = 6
+    local walkLastY = nil
+    local function walkLabel() return WalkOn and "INVISIBLE WALK ON" or "INVISIBLE WALK OFF" end
+
+    local function setInvisibleWalk(v)
+        WalkOn = v
+        local char = LocalPlayer.Character
+        applyNoHit(char, v)
+        if WalkHighlight then pcall(function() WalkHighlight:Destroy() end); WalkHighlight = nil end
+        if v and char then
+            local h = Instance.new("Highlight")
+            h.Name = "NexxInvisibleWalkGhost"
+            h.Adornee = char
+            h.Parent = char
+            h.FillTransparency = 0.75
+            h.OutlineTransparency = 0
+            h.OutlineColor = Color3.fromRGB(255, 255, 255)
+            h.FillColor = Color3.fromRGB(255, 255, 255)
+            h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            WalkHighlight = h
+        end
+        if not v then
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp and walkLastY then
+                local pos = hrp.Position
+                local surfaceY = findSurfaceY(char, pos.X, pos.Z, pos.Y + WalkDepth + 50) or (walkLastY + WalkDepth)
+                zeroVelocity(hrp)
+                hrp.CFrame = CFrame.new(pos.X, surfaceY + 3.2, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
+            end
+            walkLastY = nil
+        end
+        if WalkFloat then WalkFloat.SetText(walkLabel()) end
+    end
+
+    setConn("Nexx_InvisibleWalkCharAdded", LocalPlayer.CharacterAdded:Connect(function(char)
+        task.wait(0.2)
+        walkLastY = nil
+        if WalkOn then setInvisibleWalk(true) end
+    end))
+
+    setConn("Nexx_InvisibleWalkWatch", RunService.Heartbeat:Connect(function()
+        if not WalkOn then return end
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        local pos = hrp.Position
+        local groundY = findSurfaceY(char, pos.X, pos.Z, pos.Y + WalkDepth + 20)
+        if groundY then
+            if not walkLastY or math.abs(groundY - walkLastY) < 15 then
+                walkLastY = groundY
+            end
+            -- kalau beda jauh banget dalam 1 frame, kemungkinan raycast nyasar
+            -- (tangga/celah) -> dipake juga tapi geser dikit-dikit biar halus.
+            if math.abs(groundY - walkLastY) >= 15 then
+                walkLastY = walkLastY + (groundY - walkLastY) * 0.2
+            end
+        end
+        if walkLastY then
+            hrp.CFrame = CFrame.new(pos.X, walkLastY - WalkDepth, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
+        end
+        zeroVelocity(hrp)
+    end))
+
+    setConn("Nexx_InvisibleWalkKey", UserInputService.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if input.KeyCode == Enum.KeyCode.K then setInvisibleWalk(not WalkOn) end
+    end))
+
+    CreateToggle(InvisibleSection, "Invisible Walk", false, setInvisibleWalk)
+    CreateSlider(InvisibleSection, "Depth (Walk)", 2, 20, 6, "", function(v) WalkDepth = tonumber(v) or 6 end)
+    CreateToggle(InvisibleSection, "Show Floating Button (Invisible Walk)", false, function(on)
+        if WalkFloat then WalkFloat.Destroy(); WalkFloat = nil end
+        if on then
+            WalkFloat = NexXhubState.MakeFloat("NexxInvisibleWalkButton", walkLabel(), UDim2.new(0.85, 0, 0.24, 0), function() setInvisibleWalk(not WalkOn) end, false, nil, false)
+        end
+    end)
 end, function(e) logQuiet("[NexXhub] invisible error: " .. tostring(e)) end)
 
 xpcall(function()
