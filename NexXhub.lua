@@ -7954,14 +7954,14 @@ end, function(e) logQuiet("[NexXhub] moonwalk error: " .. tostring(e)) end)
 xpcall(function()
     local InvisibleSection = CreateSection("Survivor", "INVISIBLE", false)
 
-    -- Versi simpel: badan TETEP di ketinggian jalan normal (nggak dibenemin ke tanah
-    -- lagi -> itu yang bikin void-fall kemarin). CanCollide/CanQuery/CanTouch dimatiin
-    -- biar killer nggak bisa dorong/raycast/Touched-hit lu. Ghost outline (Highlight)
-    -- dipasang biar badan sendiri tetep keliatan jelas gerak jalan normal, bukan
-    -- transparan (yang kemarin bikin botak). Posisi di-pin ke lantai tiap frame lewat
-    -- raycast supaya nggak numbus lantai jatoh ke void gara-gara CanCollide mati.
+    -- Versi final: CanCollide TETEP NYALA (badan tetep nempel lantai normal lewat
+    -- physics bawaan -> nggak perlu raycast ground-pin lagi, itu yang kemarin
+    -- bikin badan ke-snap naik terus sampe melayang/killer kayak dongak ke atas).
+    -- Yang dimatiin cuma CanTouch (nyetop event Touched -> hit-registration killer)
+    -- dan CanQuery (nyetop raycast/line-of-sight ngedeteksi lu). Nggak sentuh
+    -- Transparency sama sekali (biar nggak botak). Badan masih bisa didorong fisik
+    -- kalau killer nabrak (CanCollide nyala), tapi nggak lagi ke-hit/ke-touch.
     local GC = { On = false, Float = nil }
-    local origCollide = setmetatable({}, { __mode = "k" })
     local origQuery = setmetatable({}, { __mode = "k" })
     local origTouch = setmetatable({}, { __mode = "k" })
     local ghostHighlight = nil
@@ -7973,15 +7973,6 @@ xpcall(function()
             if d:IsA("BasePart") then list[#list + 1] = d end
         end
         return list
-    end
-
-    local function findGroundY(char, x, z, fromY)
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { char }
-        local result = workspace:Raycast(Vector3.new(x, fromY, z), Vector3.new(0, -1000, 0), params)
-        if result then return result.Position.Y end
-        return nil
     end
 
     local function setGhostOutline(char, on)
@@ -8000,26 +7991,18 @@ xpcall(function()
         end
     end
 
-    local function zeroVelocity(hrp)
-        pcall(function() hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0) end)
-        pcall(function() hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0) end)
-    end
-
     local function applyNoHit(char, on)
         for _, p in ipairs(collectParts(char)) do
             if on then
-                if origCollide[p] == nil then origCollide[p] = p.CanCollide end
                 if origQuery[p] == nil then origQuery[p] = p.CanQuery end
                 if origTouch[p] == nil then origTouch[p] = p.CanTouch end
-                pcall(function() p.CanCollide = false end)
                 pcall(function() p.CanQuery = false end)
                 pcall(function() p.CanTouch = false end)
             else
-                local oc, oq, ot = origCollide[p], origQuery[p], origTouch[p]
-                if oc ~= nil then pcall(function() p.CanCollide = oc end) end
+                local oq, ot = origQuery[p], origTouch[p]
                 if oq ~= nil then pcall(function() p.CanQuery = oq end) end
                 if ot ~= nil then pcall(function() p.CanTouch = ot end) end
-                origCollide[p] = nil; origQuery[p] = nil; origTouch[p] = nil
+                origQuery[p] = nil; origTouch[p] = nil
             end
         end
     end
@@ -8029,12 +8012,9 @@ xpcall(function()
         if not hrp then return end
         applyNoHit(char, true)
         setGhostOutline(char, true)
-        zeroVelocity(hrp)
     end
 
     local function deactivate(char)
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if hrp then zeroVelocity(hrp) end
         applyNoHit(char, false)
         setGhostOutline(char, false)
     end
@@ -8043,21 +8023,6 @@ xpcall(function()
         char:WaitForChild("HumanoidRootPart", 5)
         task.wait(0.15)
         if GC.On then activate(char) end
-    end))
-
-    setConn("Nexx_InvisibleWatch", RunService.Heartbeat:Connect(function()
-        if not GC.On then return end
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if not hrp then return end
-        zeroVelocity(hrp)
-        local pos = hrp.Position
-        local groundY = findGroundY(char, pos.X, pos.Z, pos.Y + 20)
-        if groundY and pos.Y < groundY + 2.5 then
-            -- Cuma dikoreksi kalau mulai numbus/jatoh di bawah lantai; kalau masih di
-            -- atas (lompat/animasi normal) nggak diapa-apain biar gerakan tetep halus.
-            hrp.CFrame = CFrame.new(pos.X, groundY + 3.2, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
-        end
     end))
 
     local function label() return GC.On and "INVISIBLE ON" or "INVISIBLE OFF" end
